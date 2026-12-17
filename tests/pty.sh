@@ -64,6 +64,13 @@ run_case restore-plan restore-plan "$feed_restore"
 grep -q "Close and reopen Termux" "$TMP/restore-plan.out"
 printf 'restore-plan: assertions passed\n'
 
+feed_autorun='sleep 1; printf "j"; sleep 0.2; printf "\r"; sleep 1.0; printf "RESTORE"; sleep 0.2; printf "\r"; sleep 1.2; printf "AUTORUN"; sleep 0.2; printf "\r"; sleep 1.2; printf "\033"; sleep 0.3; printf "q"; sleep 0.3; printf "q"'
+run_case restore-autorun restore-autorun "$feed_autorun"
+plain "$TMP/restore-autorun.out" | tr -d '\n' | grep -q "Auto-run files"
+plain "$TMP/restore-autorun.out" | tr -d '\n' | grep -q "Type AUTORUN"
+grep -q "Close and reopen Termux" "$TMP/restore-autorun.out"
+printf 'restore-autorun: assertions passed\n'
+
 feed_old='sleep 1; printf "L"; sleep 1.0; printf "q"; sleep 0.3; printf "q"'
 run_case old-list old-cli "$feed_old"
 plain "$TMP/old-list.out" | tr -d '\n' | grep -Eq "old.*list.*output"

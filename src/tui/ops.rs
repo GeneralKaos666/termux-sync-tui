@@ -37,6 +37,8 @@ pub enum Status {
     Running,
     /// Waiting for the user to type the restore confirmation.
     AwaitingConfirm,
+    /// Waiting for the user to type the auto-run confirmation.
+    AwaitingAutorun,
     /// Cancellation was requested and the process is stopping.
     Cancelling,
     /// Finished without warnings.
@@ -279,6 +281,11 @@ pub enum Event {
         /// Human-readable verification details.
         details: String,
     },
+    /// Restore auto-run files found before extraction.
+    Autorun {
+        /// Sanitized paths that run automatically.
+        files: Vec<String>,
+    },
     /// Restore plan.
     Plan(Plan),
     /// One streamed part of the package diff.
@@ -315,7 +322,7 @@ pub fn parse_event(line: &str) -> Result<Event, String> {
     if value
         .get("v")
         .and_then(Value::as_u64)
-        .is_some_and(|version| version > 1)
+        .is_some_and(|version| version > 2)
     {
         return Ok(Event::Unsupported(
             value.get("v").and_then(Value::as_u64).unwrap_or(0),
@@ -333,6 +340,7 @@ pub fn parse_event(line: &str) -> Result<Event, String> {
         "progress" => parse_progress(&value),
         "log" => parse_log(&value),
         "verify" => parse_verify(&value),
+        "autorun" => parse_autorun(&value),
         "plan" => parse_plan(&value),
         "package_diff" => parse_package_diff(&value),
         "result" => parse_result(&value),
@@ -413,6 +421,12 @@ struct VerifyPayload {
     state: Option<String>,
     #[serde(default, deserialize_with = "flex")]
     details: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AutorunPayload {
+    #[serde(default, deserialize_with = "flex_list")]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -630,6 +644,13 @@ fn parse_verify(value: &Value) -> Event {
     Event::Verify {
         state: text(payload.state),
         details: text(payload.details),
+    }
+}
+
+fn parse_autorun(value: &Value) -> Event {
+    let payload: AutorunPayload = payload(value);
+    Event::Autorun {
+        files: payload.files.unwrap_or_default(),
     }
 }
 
@@ -905,6 +926,8 @@ pub struct Operation {
     pub verify: Option<(String, String)>,
     /// Restore plan, once received.
     pub plan: Option<Plan>,
+    /// Auto-run files reported before extraction.
+    pub autorun_files: Vec<String>,
     /// Streamed package diff.
     pub diff: PackageDiff,
     /// Bounded operation log, oldest first.
@@ -1037,6 +1060,7 @@ impl Operation {
             stage_detail: None,
             verify: None,
             plan: None,
+            autorun_files: Vec::new(),
             diff: PackageDiff::default(),
             logs: VecDeque::new(),
             result: None,
@@ -1179,6 +1203,7 @@ impl Operation {
             } => self.apply_progress(stage, current, total, unit, detail),
             Event::Log { level, message } => self.push_log(&level, message),
             Event::Verify { state, details } => self.apply_verify(state, details),
+            Event::Autorun { files } => self.apply_autorun(files),
             Event::Plan(plan) => self.apply_plan(plan),
             Event::PackageDiff {
                 category,
@@ -1272,6 +1297,15 @@ impl Operation {
 
     fn apply_verify(&mut self, state: String, details: String) {
         self.verify = Some((state, details));
+    }
+
+    fn apply_autorun(&mut self, files: Vec<String>) {
+        self.autorun_files = files;
+        if self.kind == Kind::Restore && !self.autorun_files.is_empty() {
+            self.status = Status::AwaitingAutorun;
+            self.diff_open = false;
+            self.confirm_text.clear();
+        }
     }
 
     fn apply_plan(&mut self, plan: Plan) {
@@ -1369,7 +1403,10 @@ impl Operation {
     ///
     /// Restores answer the confirmation prompt with `CANCEL`; running work gets `SIGINT`.
     pub fn request_cancel(&mut self) -> bool {
-        if self.status == Status::AwaitingConfirm {
+        if matches!(
+            self.status,
+            Status::AwaitingConfirm | Status::AwaitingAutorun
+        ) {
             let sent = self.send_stdin("{\"confirm\":\"CANCEL\"}");
             if !sent {
                 // No stdin left: signal the group so the timer above can reap it.
@@ -1411,6 +1448,37 @@ impl Operation {
         true
     }
 
+    /// Sends the typed `AUTORUN` confirmation.
+    ///
+    /// Returns false while not awaiting the auto-run gate, when verification failed, or when stdin is gone.
+    pub fn confirm_autorun(&mut self) -> bool {
+        if self.status != Status::AwaitingAutorun {
+            return false;
+        }
+        if self
+            .verify
+            .as_ref()
+            .is_some_and(|(state, _)| state == "failed")
+        {
+            self.notice = "verification failed; restore blocked".to_string();
+            return false;
+        }
+        if self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.checksums == "failed")
+        {
+            self.notice = "checksums failed; restore blocked".to_string();
+            return false;
+        }
+        if !self.send_stdin("{\"confirm\":\"AUTORUN\"}") {
+            self.notice = "cannot write confirmation to termux-sync".to_string();
+            return false;
+        }
+        self.status = Status::Running;
+        true
+    }
+
     fn send_stdin(&mut self, line: &str) -> bool {
         let Some(stdin) = &mut self.stdin else {
             return false;
@@ -1444,7 +1512,7 @@ impl Operation {
     #[must_use]
     pub fn cancel_allowed(&self) -> bool {
         match self.status {
-            Status::AwaitingConfirm => true,
+            Status::AwaitingConfirm | Status::AwaitingAutorun => true,
             Status::Running => self.kind == Kind::Backup || !self.protected,
             _ => false,
         }
@@ -1464,7 +1532,10 @@ impl Operation {
     pub fn is_running(&self) -> bool {
         matches!(
             self.status,
-            Status::Running | Status::AwaitingConfirm | Status::Cancelling
+            Status::Running
+                | Status::AwaitingConfirm
+                | Status::AwaitingAutorun
+                | Status::Cancelling
         )
     }
 
@@ -1653,6 +1724,7 @@ pub fn test_operation(kind: Kind) -> Operation {
         stage_detail: None,
         verify: None,
         plan: None,
+        autorun_files: Vec::new(),
         diff: PackageDiff::default(),
         logs: VecDeque::new(),
         result: None,
@@ -1748,9 +1820,34 @@ mod tests {
     }
 
     #[test]
-    fn newer_protocol_version_is_reported() {
+    fn protocol_v2_is_accepted() {
         let event = parse_event(r#"{"v":2,"event":"log","level":"INFO","message":"x"}"#).unwrap();
-        assert!(matches!(event, Event::Unsupported(2)));
+        assert!(matches!(event, Event::Log { .. }));
+    }
+
+    #[test]
+    fn newer_protocol_version_is_reported() {
+        let event = parse_event(r#"{"v":3,"event":"log","level":"INFO","message":"x"}"#).unwrap();
+        assert!(matches!(event, Event::Unsupported(3)));
+    }
+
+    #[test]
+    fn autorun_event_files_are_parsed_and_sanitized() {
+        let event = parse_event(
+            r#"{"v":2,"event":"autorun","files":["~/.bashrc","\u001b[31m$PREFIX/etc/apt/apt.conf.d/99x\u001b[0m","~/.ssh/authorized_keys\n"]}"#,
+        )
+        .unwrap();
+        match event {
+            Event::Autorun { files } => assert_eq!(
+                files,
+                vec![
+                    "~/.bashrc".to_string(),
+                    "$PREFIX/etc/apt/apt.conf.d/99x".to_string(),
+                    "~/.ssh/authorized_keys".to_string(),
+                ]
+            ),
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]
@@ -1812,6 +1909,24 @@ mod tests {
         assert!(op.request_cancel());
         assert_eq!(op.status, Status::Cancelling);
         assert!(op.cancel_sent_at.is_some());
+    }
+
+    #[test]
+    fn autorun_with_files_waits_for_second_gate() {
+        let mut op = test_operation(Kind::Restore);
+        op.apply(Event::Autorun {
+            files: vec!["~/.bashrc".to_string()],
+        });
+        assert_eq!(op.status, Status::AwaitingAutorun);
+        assert_eq!(op.autorun_files, vec!["~/.bashrc".to_string()]);
+    }
+
+    #[test]
+    fn empty_autorun_does_not_pause_restore() {
+        let mut op = test_operation(Kind::Restore);
+        op.apply(Event::Autorun { files: Vec::new() });
+        assert_eq!(op.status, Status::Running);
+        assert!(op.autorun_files.is_empty());
     }
 }
 
@@ -1890,6 +2005,117 @@ mod fixture_tests {
         assert!(op.cancel_sent_at.is_some());
         op.kill_forcefully();
         let _ = op.poll();
+    }
+
+    fn wait_for_status(op: &mut Operation, wanted: Status) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while op.status != wanted && std::time::Instant::now() < deadline {
+            op.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(op.status, wanted);
+    }
+
+    #[test]
+    fn restore_autorun_gate_writes_selected_confirmation() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("fake");
+        let record = temp.path().join("confirmations");
+        fs::write(
+            &bin,
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' '{{"v":2,"event":"start","name":"termux_backup_test","storage":"local"}}'
+printf '%s\n' '{{"v":2,"event":"plan","name":"termux_backup_test","date":"2026-01-01T00:00:00","label":"","storage":"local","versions":{{"backup":"1.4.0","current":"1.4.0"}},"packages":1,"diff_available":false,"archives":[],"size":0,"checksums":"pending"}}'
+IFS= read -r first
+printf '%s\n' '{{"v":2,"event":"verify","state":"ok","details":"home.tar.gz abc"}}'
+printf '%s\n' '{{"v":2,"event":"autorun","files":["~/.bashrc"]}}'
+IFS= read -r second
+printf '%s\n%s\n' "$first" "$second" > '{}'
+printf '%s\n' '{{"v":2,"event":"result","ok":true,"name":"termux_backup_test"}}'
+"#,
+                record.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _env = ScopedEnv::set("TERMUX_SYNC_BIN", &bin);
+        let mut op = Operation::start(
+            Kind::Restore,
+            "termux_backup_test",
+            vec![
+                "restore".into(),
+                "--name".into(),
+                "termux_backup_test".into(),
+            ],
+            false,
+        )
+        .unwrap();
+
+        wait_for_status(&mut op, Status::AwaitingConfirm);
+        assert!(op.confirm_restore());
+        wait_for_status(&mut op, Status::AwaitingAutorun);
+        assert_eq!(op.autorun_files, vec!["~/.bashrc".to_string()]);
+        assert!(op.confirm_autorun());
+        wait_for_status(&mut op, Status::Succeeded);
+        let lines = fs::read_to_string(&record).unwrap();
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec![r#"{"confirm":"RESTORE"}"#, r#"{"confirm":"AUTORUN"}"#]
+        );
+    }
+
+    #[test]
+    fn cancelling_from_autorun_gate_sends_cancel() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("fake");
+        let record = temp.path().join("confirmation");
+        fs::write(
+            &bin,
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' '{{"v":2,"event":"plan","name":"termux_backup_test","packages":1,"checksums":"pending"}}'
+IFS= read -r first
+printf '%s\n' '{{"v":2,"event":"autorun","files":["~/.bashrc"]}}'
+IFS= read -r second
+printf '%s\n' "$second" > '{}'
+printf '%s\n' '{{"v":2,"event":"cancelled","reason":"declined"}}'
+"#,
+                record.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _env = ScopedEnv::set("TERMUX_SYNC_BIN", &bin);
+        let mut op = Operation::start(
+            Kind::Restore,
+            "termux_backup_test",
+            vec![
+                "restore".into(),
+                "--name".into(),
+                "termux_backup_test".into(),
+            ],
+            false,
+        )
+        .unwrap();
+
+        wait_for_status(&mut op, Status::AwaitingConfirm);
+        assert!(op.confirm_restore());
+        wait_for_status(&mut op, Status::AwaitingAutorun);
+        assert!(op.request_cancel());
+        wait_for_status(&mut op, Status::Cancelled);
+        assert_eq!(
+            fs::read_to_string(&record).unwrap().trim_end(),
+            r#"{"confirm":"CANCEL"}"#
+        );
     }
 
     #[test]

@@ -39,11 +39,13 @@ the `termux-sync` event protocol; setup and schedule hand the terminal to
   dates and INFO / WARNING / ERROR chips.
 - Operations cockpit: backup streams stages, progress and logs inside the TUI.
   Restore first shows a plan, package diff and type-to-confirm gate, then
-  streams download, verification, extraction and package reinstall.
-- Restore safety: checksums must pass before extraction. Cancel is allowed
-  only during metadata, download and verification. After extraction starts,
-  cancel is refused and the screen says so. Cancel asks once: Enter confirms,
-  Esc dismisses.
+  streams download, verification, an `AUTORUN` gate for auto-run files, and
+  extraction plus package reinstall.
+- Restore safety: checksums must pass before extraction. If the backup contains
+  auto-run files, a second gate lists them and requires typed `AUTORUN`
+  confirmation. Cancel is allowed only during metadata, download, verification
+  and the confirmation gates. After extraction starts, cancel is refused and
+  the screen says so. Cancel asks once: Enter confirms, Esc dismisses.
 - Package diff: `d` from the restore plan opens `TO INSTALL`,
   `ALREADY INSTALLED` and `DEVICE ONLY` sections with a persistent warning
   that every backup package is reinstalled.
@@ -125,6 +127,7 @@ Operation keys:
 | `r` | retry a failed operation or history entry |
 | `↑` / `↓`, `PgUp` / `PgDn`, `G` | scroll logs or diff |
 | type `RESTORE`, then `Enter` | confirm a restore |
+| type `AUTORUN`, then `Enter` | confirm replacing auto-run files |
 
 Mouse: click an action to run it, click a backup row to select it, click a
 pane to focus it, and scroll the wheel over lists and logs. Backup-label,
@@ -165,4 +168,5 @@ states, and old CLI installs: [RUNBOOK.md](RUNBOOK.md).
 - Setup and schedule still hand over the terminal after a confirmation card.
 - Delete, clear-logs and clear-cache run captured after an in-TUI confirmation
   using `termux-sync --yes`; older CLI falls back to the terminal prompt.
-- The operations protocol is version 1 and backup/restore only.
+- The operations protocol is version 2 and supports backup, restore, list and
+  the destructive commands the TUI drives.

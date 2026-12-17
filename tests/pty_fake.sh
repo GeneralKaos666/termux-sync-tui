@@ -54,6 +54,40 @@ case "${TEST_MODE:-}" in
         printf '%s\n' '{"v":1,"event":"stage","id":"cleanup","label":"Cleanup","state":"complete","index":7,"total":7}'
         printf '%s\n' '{"v":1,"event":"result","ok":true,"name":"termux_backup_test","size":1024,"packages":2,"packages_installed":2,"packages_failed":[],"archives":1,"archives_failed":[],"warnings":false,"restart_required":true,"duration_ms":100}'
         ;;
+    restore-autorun)
+        printf '%s\n' '{"v":2,"event":"start","name":"termux_backup_test","storage":"local"}'
+        printf '%s\n' '{"v":2,"event":"plan","name":"termux_backup_test","date":"2026-01-01T12:00:00","label":"","storage":"local","versions":{"backup":"1.4.0","current":"1.4.0"},"packages":2,"diff_available":true,"to_install":1,"already_installed":1,"device_only":0,"archives":["home.tar.gz"],"size":1024,"checksums":"pending"}'
+        printf '%s\n' '{"v":2,"event":"package_diff","category":"to_install","part":1,"parts":1,"packages":["new-pkg"]}'
+        printf '%s\n' '{"v":2,"event":"package_diff","category":"already_installed","part":1,"parts":1,"packages":["git"]}'
+        printf '%s\n' '{"v":2,"event":"package_diff","category":"device_only","part":1,"parts":1,"packages":[]}'
+        read -r confirm
+        case "$confirm" in
+            *RESTORE*) ;;
+            *)
+                printf '%s\n' '{"v":2,"event":"cancelled","reason":"declined"}'
+                exit 0
+                ;;
+        esac
+        printf '%s\n' '{"v":2,"event":"stage","id":"verify","label":"Verify","state":"complete","index":3,"total":7}'
+        printf '%s\n' '{"v":2,"event":"verify","state":"ok","details":"home.tar.gz abc123"}'
+        printf '%s\n' '{"v":2,"event":"autorun","files":["~/.bashrc","$PREFIX/etc/apt/apt.conf.d/99x"]}'
+        if ! read -r autorun; then
+            printf '%s\n' '{"v":2,"event":"cancelled","reason":"declined"}'
+            exit 0
+        fi
+        case "$autorun" in
+            *AUTORUN*) ;;
+            *)
+                printf '%s\n' '{"v":2,"event":"cancelled","reason":"declined"}'
+                exit 0
+                ;;
+        esac
+        printf '%s\n' '{"v":2,"event":"stage","id":"extract:home","label":"Home","state":"start","index":4,"total":7}'
+        printf '%s\n' '{"v":2,"event":"stage","id":"extract:home","label":"Home","state":"complete","index":4,"total":7}'
+        printf '%s\n' '{"v":2,"event":"stage","id":"packages","label":"Packages","state":"complete","index":6,"total":7}'
+        printf '%s\n' '{"v":2,"event":"stage","id":"cleanup","label":"Cleanup","state":"complete","index":7,"total":7}'
+        printf '%s\n' '{"v":2,"event":"result","ok":true,"name":"termux_backup_test","size":1024,"verified":true,"packages":2,"packages_installed":2,"packages_failed":[],"archives":1,"archives_failed":[],"warnings":false,"restart_required":true,"duration_ms":100}'
+        ;;
     restore-protected)
         trap 'printf "%s\n" "{\"v\":1,\"event\":\"cancelled\",\"reason\":\"unexpected\"}"; exit 130' INT TERM
         printf '%s\n' '{"v":1,"event":"start","name":"termux_backup_test","storage":"local"}'

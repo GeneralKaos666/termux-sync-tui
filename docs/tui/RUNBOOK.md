@@ -6,7 +6,7 @@ Operational recovery notes for `termux-sync-tui`.
 
 - The TUI runs `termux-sync backup|restore|list --json-events`.
 - Events are JSON Lines on stdout; human Rich output goes to stderr.
-- Protocol version is `1`. A newer major version is refused with an update message.
+- Protocol version is `2`. A newer major version is refused with an update message.
 - No GitHub token or encryption password is emitted. Event strings pass through
   the redactor in `EventWriter`.
 
@@ -37,10 +37,18 @@ If the process does not exit within 10 seconds, the TUI sends SIGKILL and says
 cleanup may be incomplete. Temporary files can remain under `$PREFIX/tmp` or
 `$TMPDIR`; search for `termux_backup_*` and remove only paths you recognize.
 
+## Restore confirmations
+
+Restore has two typed gates. First, the plan requires `RESTORE`. After
+verification, if the backup contains shell startup files, SSH config or keys,
+boot scripts, apt config or hooks, the TUI lists them and requires `AUTORUN`.
+The second gate defaults to No; Esc, `q`, `c`, or Ctrl+C sends `CANCEL`.
+When no auto-run files are found, restore continues without the second gate.
+
 ## Restore cancel
 
-Cancellation is allowed during metadata, download, verification, and while the
-plan is open.
+Cancellation is allowed during metadata, download, verification, and while
+either confirmation gate is open.
 
 Once the first `extract:*` stage starts, cancel and quit are refused.
 `termux-sync` also ignores SIGINT during extraction. The footer shows

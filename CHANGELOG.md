@@ -7,7 +7,12 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.2.0] - 2026-12-17
+
+### Added
+- `--json-events` protocol v2 support for `termux-sync` 1.4.0 and newer.
+- Restore auto-run confirmation gate: lists files that run automatically and
+  requires typed `AUTORUN` before replacing them.
 
 ### Changed
 - Release builds and debs are `aarch64` only; the `arm` (armv7) deb is no

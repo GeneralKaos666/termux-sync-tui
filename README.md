@@ -17,9 +17,9 @@ official `termux-sync` CLI with `--json-events`, renders live stages and logs, l
 local and remote backups, and gates restore behind a package diff and a typed
 confirmation.
 
-> **Status:** upstream `termux-sync` 1.3.x does not expose `--json-events` yet. A pull
-> request adding the protocol is pending. Until that lands, the TUI needs a CLI build
-> that supports the flag.
+> **Status:** requires `termux-sync` 1.4.0 or newer, which supports the
+> `--json-events` protocol (v2). Update the official CLI with
+> `pip install -U termux-sync` before using the TUI.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/GeneralKaos666/termux-sync-tui/main/assets/tui.png" alt="termux-sync-tui dashboard with four backups, storage totals, and recent log lines" width="900">
@@ -31,7 +31,7 @@ confirmation.
 |---|---|
 | Dashboard | Backups, storage totals, schedule, and recent log lines in one view |
 | Live operations | Stage, progress, log, and error events from the CLI |
-| Restore gate | Package diff and a typed `RESTORE` confirmation before changes |
+| Restore gate | Package diff, typed `RESTORE`, and `AUTORUN` confirmation for auto-run files |
 | Local and remote listings | Reads the same backups the CLI creates |
 | Terminal friendly | Narrow layouts, touch targets, and an ASCII fallback |
 

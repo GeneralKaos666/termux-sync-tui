@@ -8,9 +8,8 @@ backup and restore.
 
 ## Does it work with the current upstream release?
 
-Not yet. Upstream `termux-sync` 1.3.x has no `--json-events` mode. A pull request adding
-the protocol is pending. Until it lands, the TUI needs a CLI build that supports the
-flag.
+Yes. Install `termux-sync` 1.4.0 or newer (`pip install -U termux-sync`); it exposes
+the `--json-events` v2 protocol the TUI uses.
 
 ## How do I install it?
 

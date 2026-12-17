@@ -421,6 +421,7 @@ fn render_operation(
     } else {
         match operation.status {
             Status::AwaitingConfirm => render_restore_plan(frame, body, operation),
+            Status::AwaitingAutorun => render_autorun_gate(frame, body, operation),
             Status::Running | Status::Cancelling => {
                 layout.log_scroll_max = render_operation_running(frame, body, app, operation);
             }
@@ -656,6 +657,45 @@ fn render_restore_plan(frame: &mut Frame, area: Rect, operation: &Operation) {
     } else {
         expanded_plan_lines(operation, plan)
     };
+
+    frame.render_widget(
+        Paragraph::new(Text::from(lines))
+            .block(block)
+            .wrap(Wrap { trim: true }),
+        area,
+    );
+}
+
+fn render_autorun_gate(frame: &mut Frame, area: Rect, operation: &Operation) {
+    let block = op_block("Auto-run files", DANGER);
+    let inner_height = block.inner(area).height as usize;
+    let count = operation.autorun_files.len();
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!("! {count} auto-run files would be overwritten."),
+            fg(DANGER).bold(),
+        )),
+        confirm_autorun_line(operation),
+        Line::from(Span::styled(" Esc cancel (default No)", fg(MUTED))),
+    ];
+
+    let available = inner_height.saturating_sub(lines.len());
+    if available > 0 && count > 0 {
+        if count <= available {
+            for file in &operation.autorun_files {
+                lines.push(Line::from(format!("  {file}")));
+            }
+        } else {
+            let shown = available.saturating_sub(1);
+            for file in operation.autorun_files.iter().take(shown) {
+                lines.push(Line::from(format!("  {file}")));
+            }
+            lines.push(Line::from(Span::styled(
+                format!("  … and {} more", count - shown),
+                fg(MUTED),
+            )));
+        }
+    }
 
     frame.render_widget(
         Paragraph::new(Text::from(lines))
@@ -1117,6 +1157,7 @@ fn render_operation_footer(frame: &mut Frame, area: Rect, app: &App, operation: 
 
     let hints = match operation.status {
         Status::AwaitingConfirm => "Type RESTORE · Enter confirm · d diff · Esc cancel",
+        Status::AwaitingAutorun => "Type AUTORUN · Enter confirm · Esc cancel",
         Status::Running if operation.protected => "CANNOT CANCEL · ↑↓ log",
         Status::Running => "Esc cancel · ↑↓ log · G end",
         Status::Cancelling => "waiting for process to exit…",
@@ -1159,6 +1200,7 @@ fn status_text(operation: &Operation) -> String {
     match operation.status {
         Status::Running => format!("{} running", kind_label(operation.kind)),
         Status::AwaitingConfirm => "restore plan ready".to_string(),
+        Status::AwaitingAutorun => "auto-run files need confirmation".to_string(),
         Status::Cancelling => "cancelling and cleaning up".to_string(),
         Status::Succeeded => format!("{} complete", kind_label(operation.kind)),
         Status::Warnings => "completed with errors".to_string(),
@@ -1199,6 +1241,21 @@ fn confirm_line(operation: &Operation) -> Line<'static> {
     let ready = operation.confirm_text.trim() == "RESTORE";
     Line::from(vec![
         Span::styled(" Type RESTORE to continue: ", fg(MUTED)),
+        Span::styled(
+            format!("{}{}", operation.confirm_text, "█"),
+            if ready {
+                fg(SUCCESS).bold()
+            } else {
+                fg(ACCENT)
+            },
+        ),
+    ])
+}
+
+fn confirm_autorun_line(operation: &Operation) -> Line<'static> {
+    let ready = operation.confirm_text.trim() == "AUTORUN";
+    Line::from(vec![
+        Span::styled(" Type AUTORUN to replace files: ", fg(MUTED)),
         Span::styled(
             format!("{}{}", operation.confirm_text, "█"),
             if ready {
@@ -2014,7 +2071,7 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) -> usize {
         fg(MUTED),
     )));
     lines.push(Line::from(Span::styled(
-        "  r retry · type RESTORE then Enter to confirm",
+        "  r retry · type RESTORE or AUTORUN then Enter to confirm",
         fg(MUTED),
     )));
     lines.push(Line::from(""));
@@ -2865,6 +2922,32 @@ mod tests {
         let frame = render_app(&mut app, 48, 12);
         assert!(frame.contains("Reinstalls all 1947"));
         assert!(frame.contains("Type RESTORE"));
+    }
+
+    #[test]
+    fn autorun_gate_screen_shows_files_and_prompt() {
+        let mut app = operation_app(Kind::Restore, Status::AwaitingAutorun);
+        app.operation.as_mut().unwrap().autorun_files = vec![
+            "~/.bashrc".to_string(),
+            "$PREFIX/etc/apt/apt.conf.d/99x".to_string(),
+        ];
+        let frame = render_app(&mut app, 100, 30);
+        assert!(frame.contains("Auto-run files"));
+        assert!(frame.contains("2 auto-run files would be overwritten"));
+        assert!(frame.contains("~/.bashrc"));
+        assert!(frame.contains("99x"));
+        assert!(frame.contains("Type AUTORUN"));
+        assert!(!frame.contains("Type RESTORE"));
+    }
+
+    #[test]
+    fn autorun_gate_fits_minimum_and_keeps_prompt() {
+        let mut app = operation_app(Kind::Restore, Status::AwaitingAutorun);
+        app.operation.as_mut().unwrap().autorun_files =
+            vec!["~/.bashrc".to_string(), "~/.profile".to_string()];
+        let frame = render_app(&mut app, 48, 12);
+        assert!(frame.contains("Auto-run files"));
+        assert!(frame.contains("Type AUTORUN"));
     }
 
     #[test]

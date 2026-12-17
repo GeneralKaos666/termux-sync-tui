@@ -1201,6 +1201,7 @@ impl App {
                     self.handle_confirm_key(code, modifiers);
                 }
             }
+            Status::AwaitingAutorun => self.handle_confirm_key(code, modifiers),
             Status::Running | Status::Cancelling => {
                 if self
                     .operation
@@ -1297,15 +1298,26 @@ impl App {
         let Some(operation) = &mut self.operation else {
             return;
         };
+        let awaiting_autorun = operation.status == Status::AwaitingAutorun;
+        let expected = if awaiting_autorun {
+            "AUTORUN"
+        } else {
+            "RESTORE"
+        };
         match code {
             KeyCode::Enter => {
-                if operation.confirm_text.trim() == "RESTORE" {
-                    if operation.confirm_restore() {
+                if operation.confirm_text.trim() == expected {
+                    let confirmed = if awaiting_autorun {
+                        operation.confirm_autorun()
+                    } else {
+                        operation.confirm_restore()
+                    };
+                    if confirmed {
                         operation.confirm_text.clear();
                         operation.notice.clear();
                     }
                 } else {
-                    operation.notice = "Type RESTORE exactly to continue".to_string();
+                    operation.notice = format!("Type {expected} exactly to continue");
                 }
             }
             KeyCode::Backspace => {
@@ -1317,7 +1329,7 @@ impl App {
             KeyCode::Char('q' | 'c') if plain => {
                 operation.request_cancel();
             }
-            KeyCode::Char('d') if plain => {
+            KeyCode::Char('d') if plain && !awaiting_autorun => {
                 operation.diff_open = true;
                 operation.diff_scroll = 0;
             }
@@ -3056,6 +3068,33 @@ mod tests {
 
         app.handle_key(KeyCode::Enter);
         let operation = app.operation.as_ref().unwrap();
+        assert!(operation.notice.contains("cannot write confirmation"));
+    }
+
+    #[test]
+    fn restore_autorun_requires_typed_autorun_confirmation() {
+        let mut app = App::with_snapshot(snapshot());
+        let mut operation = test_operation(Kind::Restore);
+        operation.status = Status::AwaitingAutorun;
+        operation.autorun_files = vec!["~/.bashrc".to_string()];
+        app.operation = Some(operation);
+        app.screen = Screen::Operation;
+
+        for ch in "RESTORE".chars() {
+            app.handle_key(KeyCode::Char(ch));
+        }
+        app.handle_key(KeyCode::Enter);
+        let operation = app.operation.as_ref().unwrap();
+        assert_eq!(operation.status, Status::AwaitingAutorun);
+        assert!(operation.notice.contains("Type AUTORUN exactly"));
+
+        app.operation.as_mut().unwrap().confirm_text.clear();
+        for ch in "AUTORUN".chars() {
+            app.handle_key(KeyCode::Char(ch));
+        }
+        app.handle_key(KeyCode::Enter);
+        let operation = app.operation.as_ref().unwrap();
+        assert_eq!(operation.status, Status::AwaitingAutorun);
         assert!(operation.notice.contains("cannot write confirmation"));
     }
 
